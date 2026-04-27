@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.cache/
+
+outputs/
+source-videos/
+
+models/*.pth
+
+third_party/**/__pycache__/
