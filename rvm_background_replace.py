@@ -1,4 +1,4 @@
-import os
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -8,10 +8,7 @@ import torch
 import torch.nn.functional as F
 from PIL import Image, ImageFilter
 
-try:
-    import imageio_ffmpeg
-except ImportError:
-    imageio_ffmpeg = None
+from utils import get_ffmpeg_bin, get_ffprobe_bin, get_resource_path
 
 
 RVM_BACKGROUND_BLUR_RADIUS = 2.0
@@ -21,27 +18,51 @@ ALPHA_HOLE_MIN_VALUE = 0.7
 ALPHA_EDGE_BIAS = 0.08
 
 
-RVM_ROOT = Path(__file__).resolve().parent / "third_party" / "RVM"
+RVM_ROOT = Path(get_resource_path("third_party/RVM"))
 if str(RVM_ROOT) not in sys.path:
     sys.path.insert(0, str(RVM_ROOT))
 
 from model import MattingNetwork  # noqa: E402
-from background_replace import probe_video, resolve_ffprobe_bin, resolve_ffmpeg_bin  # noqa: E402
+
+
+def probe_video(ffprobe_bin: str, video_path: str) -> dict:
+    """Get video metadata (width, height, fps) using ffprobe."""
+    result = subprocess.run(
+        [
+            ffprobe_bin,
+            "-v", "error",
+            "-select_streams", "v:0",
+            "-show_entries", "stream=width,height,r_frame_rate",
+            "-of", "json",
+            video_path,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    info = json.loads(result.stdout)
+    stream = info.get("streams", [{}])[0]
+    width = int(stream.get("width", 0))
+    height = int(stream.get("height", 0))
+    fps_str = stream.get("r_frame_rate", "30/1")
+    num, den = fps_str.split("/")
+    fps = float(num) / float(den) if float(den) > 0 else 30.0
+    return {"width": width, "height": height, "fps": fps}
 
 
 class RVMBackgroundReplacer:
     def __init__(self, config: dict):
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
-        self.ffmpeg_bin = resolve_ffmpeg_bin()
-        self.ffprobe_bin = resolve_ffprobe_bin(self.ffmpeg_bin)
+        self.ffmpeg_bin = get_ffmpeg_bin()
+        self.ffprobe_bin = get_ffprobe_bin()
         self.variant = config["rvm_variant"]
         self.downsample_ratio = float(config["rvm_downsample_ratio"])
         self.model = load_rvm_model(
-            model_path=config["rvm_model_path"],
+            model_path=get_resource_path(config["rvm_model_path"]),
             variant=self.variant,
             device=self.device,
         )
-        self.background_path = Path(config["background_image_path"])
+        self.background_path = Path(get_resource_path(config["background_image_path"]))
         if not self.background_path.exists():
             raise FileNotFoundError(
                 f"Background image not found: {self.background_path}"
@@ -169,10 +190,8 @@ class RVMBackgroundReplacer:
         with Image.open(self.background_path) as image:
             rgb_image = image.convert("RGB")
             if rgb_image.size != (width, height):
-                raise RuntimeError(
-                    "Background image size must match clip resolution exactly. "
-                    f"Expected {(width, height)}, got {rgb_image.size}."
-                )
+                # Auto-resize background to match clip resolution
+                rgb_image = rgb_image.resize((width, height), Image.LANCZOS)
             softened = rgb_image.filter(ImageFilter.GaussianBlur(RVM_BACKGROUND_BLUR_RADIUS))
             background = np.array(softened, dtype=np.uint8)
 

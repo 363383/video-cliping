@@ -1,236 +1,120 @@
-# Video Clipping
+# Video Clipping Tool
 
-这个仓库现在只保留一条主线，终点到 `VideoRetalk` 为止：
+Windows 单机版视频切片换背景工具。从直播视频中自动切出关键片段，并可替换背景（无需绿幕），生成适合短视频平台投放的素材。
 
-1. 从源视频里转写并切出候选片段
-2. 可选：用 RVM 给片段换背景
-3. 用阿里云百炼 CosyVoice 合成新音频
-4. 可选：先做声音复刻，再用复刻出的 `voice_id` 合成音频
-5. 用 `VideoRetalk` 把新音频驱动到视频片段上
+## 管线流程
 
-已经清掉和这条主线无关的 `avatar` 配置说明，`README` 只覆盖当前保留能力。
-
-## 当前目录
-
-```text
-video-clipping/
-├── assets/
-│   └── backgrounds/
-├── models/
-│   └── rvm_mobilenetv3.pth
-├── outputs/
-├── source-videos/
-├── third_party/
-│   └── RVM/
-├── aliyun_tts.py
-├── aliyun_videoretalk.py
-├── aliyun_voice_clone.py
-├── config.example.json
-├── config.json
-├── cutter.py
-├── main.py
-├── README.md
-├── requirements.txt
-├── rvm_background_replace.py
-├── segment.py
-├── transcribe.py
-└── utils.py
+```
+输入视频 → 提取音频 → Whisper 语音转文字
+    → 关键词匹配 & 排序打分 → 裁切片段 → (可选) RVM 背景替换 → 输出
 ```
 
-## 环境要求
+### 核心功能
 
-- Python 3.10 或 3.11
-- `ffmpeg`
-- 可用的阿里云百炼 API Key
-- 如果要跑背景替换，需要本地 `torch` 可正常推理
+- **智能切片**：基于 Whisper 语音转写 + 关键词匹配，自动从长视频中检索目标片段
+- **评分排序**：根据关键词命中数、销售话术模式（价格、紧迫感、福利、对比）给片段打分，只保留最高分的 N 个片段
+- **背景替换**：用 Robust Video Matting (RVM) 对人物进行抠像，替换为任意背景图（自动缩放匹配视频分辨率）
+- **竖屏输出**：目标格式为手机竖屏短视频（1080x1920），背景图自动适配
 
-安装依赖：
+## 运行方式
+
+### 开发模式
 
 ```bash
 pip install -r requirements.txt
+
+# 命令行模式
+python main.py
+
+# GUI 模式
+python app.py
 ```
 
-设置 API Key，推荐走环境变量：
+### 打包部署
 
-```powershell
-$env:DASHSCOPE_API_KEY="你的百炼 API Key"
+使用 PyInstaller 打包为 Windows 单机安装包：
+
+```bash
+pip install pyinstaller
+pyinstaller --onedir --windowed --name "VideoClipping" app.py
 ```
+
+详细打包配置见 `docs/desktop-packaging-plan.md`。
+
+## 环境要求
+
+### 运行时
+
+- **操作系统**：Windows 10/11 64-bit
+- **GPU**：NVIDIA GPU，显存 ≥ 4 GB，CUDA 12.x
+- **Python**：3.10 或 3.11（仅开发模式需要）
+
+### 内置资源（打包后随安装包内置，无需手动下载）
+
+| 资源 | 用途 |
+|------|------|
+| ffmpeg | 音视频处理（通过 imageio-ffmpeg） |
+| Whisper `medium` 模型 | 语音转文字（~1.4 GB） |
+| RVM 模型 | 背景抠像 |
+| 默认背景图 | 1080x1920 竖屏背景 |
 
 ## 配置文件
 
-项目默认读取 [config.json](/E:/workspace/video-clipping/config.json)。推荐把长期可复用的参数放这里，命令行只覆盖临时参数。
+项目默认读取 `config.json`。桌面版允许通过 GUI 调整所有参数后会保存到 QSettings。
 
-如果你要新建一份配置，可以直接参考 [config.example.json](/E:/workspace/video-clipping/config.example.json)。
+核心字段：
 
-核心字段分三组：
+| 字段 | 说明 |
+|------|------|
+| `video_path` | 输入视频路径 |
+| `keywords` | 关键词列表，命中后将切入片段 |
+| `clip_window_sec` | 关键词命中点前后的窗口秒数 |
+| `max_clip_count` | 最多输出片段数 |
+| `enable_background_replace` | 是否启用 RVM 背景替换 |
+| `background_image_path` | 背景图路径 |
+| `rvm_downsample_ratio` | RVM 下采样率（0.1-1.0） |
+| `keep_artifacts` | 是否保留中间产物（转写结果、临时音频等） |
 
-### 1. 切片和换背景
+## 项目结构
 
-```json
-{
-  "video_path": "source-videos/1/video-1.mp4",
-  "output_dir": "outputs/1",
-  "keywords": ["蓝莓汁", "库存", "福利"],
-  "clip_window_sec": 8,
-  "max_clip_count": 10,
-  "enable_background_replace": true,
-  "background_image_path": "assets/backgrounds/background_724x1280.png",
-  "rvm_model_path": "models/rvm_mobilenetv3.pth",
-  "rvm_variant": "mobilenetv3",
-  "rvm_downsample_ratio": 0.375
-}
 ```
-
-### 2. TTS 和声音复刻
-
-```json
-{
-  "aliyun_tts_text": "这里填写要给数字人口播的新文案。",
-  "aliyun_tts_model": "cosyvoice-v3-plus",
-  "aliyun_tts_voice": "longanyang",
-  "aliyun_tts_format": "wav",
-  "aliyun_tts_sample_rate": 24000,
-  "aliyun_tts_output_path": "outputs/tts/tts_output.wav",
-  "aliyun_tts_api_key": "",
-  "aliyun_tts_api_key_env": "DASHSCOPE_API_KEY",
-  "aliyun_clone_target_model": "cosyvoice-v3-plus",
-  "aliyun_clone_prefix": "clipvoice",
-  "aliyun_clone_language_hint": "zh",
-  "aliyun_clone_enable_preprocess": false,
-  "aliyun_clone_max_prompt_audio_length": 20.0,
-  "aliyun_clone_output_path": "outputs/tts/voice_clone.json"
-}
+video-clipping/
+├── assets/
+│   └── backgrounds/         # 默认背景图
+├── models/
+│   └── rvm_mobilenetv3.pth  # RVM 模型权重（需手动下载）
+├── outputs/                 # 输出目录
+├── source-videos/           # 源视频目录
+├── third_party/
+│   └── RVM/                 # RVM 子模块代码
+├── app.py                   # 桌面应用入口（PySide6）
+├── pipeline.py              # 任务编排模块
+├── main.py                  # 命令行入口
+├── cutter.py                # 视频裁切
+├── segment.py               # 关键词匹配和排序
+├── transcribe.py            # 语音转文字
+├── rvm_background_replace.py # RVM 背景替换
+├── utils.py                 # 工具函数
+├── config.json              # 配置文件
+└── requirements.txt         # Python 依赖
 ```
-
-### 3. VideoRetalk
-
-```json
-{
-  "aliyun_videoretalk_video_path": "outputs/1/clip_000.mp4",
-  "aliyun_videoretalk_audio_path": "outputs/tts/tts_output.wav",
-  "aliyun_videoretalk_output_video_path": "outputs/1/clip_000_videoretalk.mp4",
-  "aliyun_videoretalk_output_json_path": "outputs/1/_artifacts/clip_000_videoretalk.json",
-  "aliyun_videoretalk_video_extension": false
-}
-```
-
-## 运行流程
-
-### 第一步：切片
-
-```bash
-python main.py
-```
-
-输出：
-
-- `outputs/1/clip_000.mp4`
-- `outputs/1/clip_001.mp4`
-- `outputs/1/_artifacts/transcript.json`
-- `outputs/1/_artifacts/segments.json`
-
-如果你只是要原片切段，这一步就够了。
-
-### 第二步：合成新音频
-
-直接使用系统音色：
-
-```bash
-python aliyun_tts.py --text "欢迎来到直播间，今天给大家讲清楚这款产品。"
-```
-
-如果文案已经写在 `config.json` 的 `aliyun_tts_text`，也可以直接执行：
-
-```bash
-python aliyun_tts.py
-```
-
-输出默认写到 `outputs/tts/tts_output.wav`。
-
-### 第三步：可选，先做声音复刻
-
-如果你需要更像原人物的声音，先取一段干净参考音频：
-
-```bash
-python aliyun_voice_clone.py --video source-videos/1/video-1.mp4 --start 5 --duration 15
-```
-
-或者直接给音频：
-
-```bash
-python aliyun_voice_clone.py --audio path/to/reference.wav
-```
-
-返回结果会写到 `outputs/tts/voice_clone.json`。拿到 `output.voice_id` 后，把它填回 `config.json` 的 `aliyun_tts_voice`，再重新跑一次 `python aliyun_tts.py`。
-
-### 第四步：跑 VideoRetalk
-
-现在 `aliyun_videoretalk.py` 已经支持直接走配置默认值，所以最简单的用法是：
-
-```bash
-python aliyun_videoretalk.py
-```
-
-它会读取：
-
-- `aliyun_videoretalk_video_path`
-- `aliyun_videoretalk_audio_path`
-- `aliyun_videoretalk_output_video_path`
-- `aliyun_videoretalk_output_json_path`
-
-你也可以命令行临时覆盖：
-
-```bash
-python aliyun_videoretalk.py ^
-  --video outputs/1/clip_000.mp4 ^
-  --audio outputs/tts/tts_output.wav ^
-  --output-video outputs/1/clip_000_videoretalk.mp4 ^
-  --output-json outputs/1/_artifacts/clip_000_videoretalk.json
-```
-
-如果新音频比原视频长，想让服务端尝试扩展视频时长：
-
-```bash
-python aliyun_videoretalk.py --video-extension
-```
-
-## 推荐操作顺序
-
-1. 先把 `main.py` 跑通，确认 `keywords`、`clip_window_sec`、`max_clip_count` 合适。
-2. 再决定是否开启 `enable_background_replace`。
-3. 用系统音色先跑通 `aliyun_tts.py`。
-4. 需要拟人感时，再跑 `aliyun_voice_clone.py`。
-5. 最后把切好的片段和新音频送进 `aliyun_videoretalk.py`。
 
 ## 常见问题
 
 ### 切不出片段
 
-- 检查 `keywords` 是否太少
-- 检查关键词是否真的出现在转写文本里
-- 检查 `max_clip_count` 是否限制得太小
+- 检查 `keywords` 是否太少或不在转写文本中
+- 检查 `max_clip_count` 是否太小
+- 检查视频是否有清晰的人声
 
 ### 背景替换报错
 
-- 检查背景图尺寸是否和视频分辨率完全一致
 - 检查 `models/rvm_mobilenetv3.pth` 是否存在
-- 检查本地 `torch` 是否可正常加载模型
+- 检查 torch 是否正确识别 GPU
+- 背景图现在会自动缩放匹配视频分辨率
 
-### TTS 或 Voice Clone 报 API Key 缺失
+### GPU 未被识别
 
-- 检查 `aliyun_tts_api_key`
-- 检查环境变量 `DASHSCOPE_API_KEY`
-- 检查 `aliyun_tts_api_key_env` 是否被改过
-
-### VideoRetalk 报找不到输入文件
-
-- 检查 `aliyun_videoretalk_video_path` 指向的片段是否真实存在
-- 检查 `aliyun_videoretalk_audio_path` 指向的音频是否真实存在
-- 不确定时先显式传 `--video` 和 `--audio`
-
-## 当前边界
-
-这个仓库现在明确只做到 `VideoRetalk` 这一步：
-
-- 保留：切片、RVM 换背景、TTS、声音复刻、VideoRetalk
-- 不保留：阿里云图片数字人训练、数字人资产管理、后续播报平台集成
+- 确认 NVIDIA 驱动已安装
+- 确认 CUDA 版本与 torch wheel 兼容
+- 确认显存 ≥ 4 GB

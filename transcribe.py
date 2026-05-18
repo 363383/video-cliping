@@ -1,4 +1,3 @@
-import os
 import subprocess
 import wave
 from pathlib import Path
@@ -7,16 +6,12 @@ import numpy as np
 import torch
 import whisper
 
-try:
-    import imageio_ffmpeg
-except ImportError:
-    imageio_ffmpeg = None
-
+from utils import get_ffmpeg_bin, get_resource_path
 
 MODEL_NAME = "medium"
 SAMPLE_RATE = 16000
 LANGUAGE = "zh"
-WHISPER_CACHE_DIR = Path(".cache") / "whisper"
+WHISPER_CACHE_DIR = Path(get_resource_path(".cache/whisper"))
 
 
 def transcribe_video(audio_path: str) -> list[dict]:
@@ -62,7 +57,7 @@ def extract_audio(video_path: str, audio_path: str, sample_rate: int = SAMPLE_RA
     target = Path(audio_path)
     target.parent.mkdir(parents=True, exist_ok=True)
 
-    ffmpeg_bin = resolve_ffmpeg_bin()
+    ffmpeg_bin = get_ffmpeg_bin()
     command = [
         ffmpeg_bin,
         "-y",
@@ -92,17 +87,6 @@ def extract_audio(video_path: str, audio_path: str, sample_rate: int = SAMPLE_RA
     except subprocess.CalledProcessError as exc:
         stderr = exc.stderr.decode("utf-8", errors="ignore")
         raise RuntimeError(f"Failed to load audio: {stderr}") from exc
-
-
-def resolve_ffmpeg_bin() -> str:
-    ffmpeg_bin = os.environ.get("FFMPEG_BIN", "").strip()
-    if ffmpeg_bin:
-        return ffmpeg_bin
-
-    if imageio_ffmpeg is not None:
-        return imageio_ffmpeg.get_ffmpeg_exe()
-
-    return "ffmpeg"
 
 
 def load_wav_audio(audio_path: Path) -> np.ndarray:

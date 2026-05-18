@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 PRICE_PATTERNS = [
     "到手",
     "原价",

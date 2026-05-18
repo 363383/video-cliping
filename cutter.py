@@ -1,20 +1,14 @@
-import os
-import subprocess
+from __future__ import annotations
 from pathlib import Path
 
-from utils import ensure_parent_dir
-
-try:
-    import imageio_ffmpeg
-except ImportError:
-    imageio_ffmpeg = None
+from utils import ensure_parent_dir, get_ffmpeg_bin
 
 
 def cut_video(
     video_path: str, segments: list[dict], output_dir: str, config: dict | None = None
 ) -> None:
     ensure_parent_dir(output_dir)
-    ffmpeg_bin = resolve_ffmpeg_bin()
+    ffmpeg_bin = get_ffmpeg_bin()
     config = config or {}
     enable_background_replace = bool(config.get("enable_background_replace", False))
     temp_clips_dir = Path(output_dir) / "_artifacts" / "temp_clips"
@@ -46,6 +40,8 @@ def cut_video(
         ]
 
         try:
+            import subprocess
+
             subprocess.run(command, check=True, capture_output=True, text=True)
         except FileNotFoundError as exc:
             raise RuntimeError("ffmpeg not found. Install ffmpeg and retry.") from exc
@@ -62,12 +58,3 @@ def cut_video(
                 output_path.unlink()
             temp_clip_path.replace(output_path)
             print(f"Saved: {output_path}")
-
-
-def resolve_ffmpeg_bin() -> str:
-    ffmpeg_bin = os.environ.get("FFMPEG_BIN", "").strip()
-    if not ffmpeg_bin and imageio_ffmpeg is not None:
-        ffmpeg_bin = imageio_ffmpeg.get_ffmpeg_exe()
-    if not ffmpeg_bin:
-        ffmpeg_bin = "ffmpeg"
-    return ffmpeg_bin

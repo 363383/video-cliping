@@ -13,7 +13,7 @@ def main() -> None:
     print(f"  model: {runtime_info['model_name']}")
     print(f"  language: {runtime_info['language']}")
     print(f"  device: {runtime_info['device']}")
-    if runtime_info["gpu_name"]:
+    if runtime_info.get("gpu_name"):
         print(f"  gpu: {runtime_info['gpu_name']}")
 
     print("Step 1/4: extracting audio...")
